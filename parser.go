@@ -312,7 +312,7 @@ func ParseObject(root *JSONNode, r *bufio.Reader) error {
 
 		switch kind {
 		case object:
-			root.leftChild = &JSONNode{}
+			root.leftChild = &JSONNode{parent: root}
 			err := ParseObject(root.leftChild, r)
 			if err != nil {
 				return err
@@ -323,7 +323,7 @@ func ParseObject(root *JSONNode, r *bufio.Reader) error {
 			if err != nil {
 				return err
 			}
-			root.num = num
+			root.content = num
 		case str:
 			str, err := parseString(r)
 
@@ -331,7 +331,7 @@ func ParseObject(root *JSONNode, r *bufio.Reader) error {
 				return err
 			}
 
-			root.str = str
+			root.content = str
 		case boolean:
 			boolean, err := parseBool(r)
 
@@ -339,7 +339,7 @@ func ParseObject(root *JSONNode, r *bufio.Reader) error {
 				return err
 			}
 
-			root.boolean = boolean
+			root.content = boolean
 		case array:
 			arr, err := ParseArray(r)
 
@@ -347,7 +347,7 @@ func ParseObject(root *JSONNode, r *bufio.Reader) error {
 				return err
 			}
 
-			root.array = arr
+			root.content = arr
 		default:
 
 		}
@@ -358,7 +358,7 @@ func ParseObject(root *JSONNode, r *bufio.Reader) error {
 			return err
 		}
 
-		root.rightSibling = &JSONNode{}
+		root.rightSibling = &JSONNode{parent: root}
 
 		if next, err := r.Peek(1); err == nil {
 			if next[0] == '}' {

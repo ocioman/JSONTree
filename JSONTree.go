@@ -19,11 +19,9 @@ const (
 
 type JSONNode struct {
 	kind         Kind
+	content      any
 	key          string
-	str          string
-	num          float64
-	boolean      bool
-	array        []any
+	parent       *JSONNode
 	leftChild    *JSONNode
 	rightSibling *JSONNode
 }
@@ -42,25 +40,23 @@ func (e incompatibleKindErr) Error() string {
 	return "error: incompatible kind"
 }
 
-func NewJSONNode[T any](content T, key string) (*JSONNode, error) {
+func NewJSONNode(content any, key string) (*JSONNode, error) {
 	node := &JSONNode{key: key}
 
-	switch v := any(content).(type) {
+	switch content.(type) {
 	case float64:
-		node.num = v
 		node.kind = number
 	case bool:
-		node.boolean = v
 		node.kind = boolean
 	case []any:
-		node.array = v
 		node.kind = array
 	case string:
-		node.str = v
 		node.kind = str
 	default:
 		return nil, incompatibleKindErr{}
 	}
+
+	node.content = content
 
 	return node, nil
 }
@@ -85,6 +81,16 @@ func (j *JSONNode) SetRightSibling(node *JSONNode) error {
 	return nil
 }
 
+func (j *JSONNode) SetParent(node *JSONNode) error {
+	if j == nil {
+		return emptyErr{}
+	}
+
+	j.parent = node
+
+	return nil
+}
+
 func (j *JSONNode) GetChild() *JSONNode {
 	if j != nil {
 		return j.leftChild
@@ -101,21 +107,36 @@ func (j *JSONNode) GetRightSibling() *JSONNode {
 	return nil
 }
 
+func (j *JSONNode) GetParent() *JSONNode {
+	if j != nil {
+		return j.parent
+	}
+
+	return nil
+}
+
 func (j *JSONNode) GetSiblings() []*JSONNode {
 	if j == nil {
 		return nil
 	}
 
-	it := j.rightSibling
+	if j.parent == nil {
+		return nil
+	}
 
-	var siblings []*JSONNode
+	var sib []*JSONNode
+
+	it := j.parent.leftChild
 
 	for it != nil {
-		siblings = append(siblings, it)
+		if it != j {
+			sib = append(sib, it)
+		}
+
 		it = it.rightSibling
 	}
 
-	return siblings
+	return sib
 }
 
 func (j *JSONNode) GetKind() (Kind, error) {
@@ -132,33 +153,6 @@ func (j *JSONNode) GetKey() (string, error) {
 	}
 
 	return j.key, nil
-}
-
-func (j *JSONNode) GetContent[T any]() (T, error) {
-	var zero T
-	if j == nil {
-		return zero, emptyErr{}
-	}
-
-	var content any
-	switch j.kind {
-	case number:
-		content = j.num
-	case boolean:
-		content = j.boolean
-	case array:
-		content = j.array
-	case str:
-		content = j.str
-	default:
-		return zero, incompatibleKindErr{}
-	}
-
-	value, ok := content.(T)
-	if !ok {
-		return zero, incompatibleKindErr{}
-	}
-	return value, nil
 }
 
 func (j *JSONNode) PrintPreorder(w io.Writer) error {
@@ -192,19 +186,23 @@ func printNodePreorder(w io.Writer, node *JSONNode, depth int) error {
 			if _, err := fmt.Fprintln(w, "array"); err != nil {
 				return err
 			}
-			if err := printArrayPreorder(w, current.array, depth+1); err != nil {
+			values, ok := current.content.([]any)
+			if !ok {
+				return incompatibleKindErr{}
+			}
+			if err := printArrayPreorder(w, values, depth+1); err != nil {
 				return err
 			}
 		case number:
-			if _, err := fmt.Fprintln(w, current.num); err != nil {
+			if _, err := fmt.Fprintln(w, current.content); err != nil {
 				return err
 			}
 		case boolean:
-			if _, err := fmt.Fprintln(w, current.boolean); err != nil {
+			if _, err := fmt.Fprintln(w, current.content); err != nil {
 				return err
 			}
 		case str:
-			if _, err := fmt.Fprintln(w, current.str); err != nil {
+			if _, err := fmt.Fprintln(w, current.content); err != nil {
 				return err
 			}
 		default:
