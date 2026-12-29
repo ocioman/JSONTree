@@ -1,4 +1,4 @@
-package JSON_parser
+package JSONTree
 
 import (
 	"fmt"
@@ -91,7 +91,7 @@ func (j *JSONNode) SetParent(node *JSONNode) error {
 	return nil
 }
 
-func (j *JSONNode) GetContent() (any,error) {
+func (j *JSONNode) GetContent() (any, error) {
 	if j == nil {
 		return nil, emptyErr{}
 	}

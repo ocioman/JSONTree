@@ -1,8 +1,10 @@
-package JSON_parser
+package JSONTree
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
+	"io"
 	"strconv"
 )
 
@@ -140,7 +142,7 @@ func checkKind(r *bufio.Reader) (Kind, error) {
 	}
 }
 
-func parseNumber(r *bufio.Reader) (float64, error) {
+func ParseNumber(r *bufio.Reader) (float64, error) {
 	var next byte
 	var err error
 	var numStr []rune
@@ -150,6 +152,8 @@ func parseNumber(r *bufio.Reader) (float64, error) {
 			if c[0] == ',' || c[0] == '}' || c[0] == '\n' || c[0] == '\r' || c[0] == '\t' || c[0] == ' ' || c[0] == ']' {
 				break
 			}
+		} else if errors.Is(err, io.EOF) {
+			break
 		} else {
 			return 0, err
 		}
@@ -172,7 +176,7 @@ func parseNumber(r *bufio.Reader) (float64, error) {
 	return num, err
 }
 
-func parseString(r *bufio.Reader) (string, error) {
+func ParseString(r *bufio.Reader) (string, error) {
 	var str []rune
 
 	next, err := r.ReadByte()
@@ -202,7 +206,7 @@ func parseString(r *bufio.Reader) (string, error) {
 	return string(str), err
 }
 
-func parseBool(r *bufio.Reader) (bool, error) {
+func ParseBool(r *bufio.Reader) (bool, error) {
 	var boolStr []rune
 	var err error
 	var next byte
@@ -212,6 +216,8 @@ func parseBool(r *bufio.Reader) (bool, error) {
 			if c[0] == ',' || c[0] == '}' || c[0] == '\n' || c[0] == '\r' || c[0] == '\t' || c[0] == ' ' || c[0] == ']' {
 				break
 			}
+		} else if errors.Is(err, io.EOF) {
+			break
 		} else {
 			return false, err
 		}
@@ -318,14 +324,14 @@ func ParseObject(root *JSONNode, r *bufio.Reader) error {
 				return err
 			}
 		case number:
-			num, err := parseNumber(r)
+			num, err := ParseNumber(r)
 
 			if err != nil {
 				return err
 			}
 			root.content = num
 		case str:
-			str, err := parseString(r)
+			str, err := ParseString(r)
 
 			if err != nil {
 				return err
@@ -333,7 +339,7 @@ func ParseObject(root *JSONNode, r *bufio.Reader) error {
 
 			root.content = str
 		case boolean:
-			boolean, err := parseBool(r)
+			boolean, err := ParseBool(r)
 
 			if err != nil {
 				return err
@@ -349,7 +355,7 @@ func ParseObject(root *JSONNode, r *bufio.Reader) error {
 
 			root.content = arr
 		default:
-
+			return incompatibleKindErr{}
 		}
 
 		err = skipJSONWhitespace(r)
@@ -445,7 +451,7 @@ func ParseArray(r *bufio.Reader) ([]any, error) {
 
 		switch k {
 		case number:
-			num, err := parseNumber(r)
+			num, err := ParseNumber(r)
 
 			if err != nil {
 				return nil, err
@@ -453,7 +459,7 @@ func ParseArray(r *bufio.Reader) ([]any, error) {
 
 			arr = append(arr, num)
 		case boolean:
-			boolean, err := parseBool(r)
+			boolean, err := ParseBool(r)
 
 			if err != nil {
 				return nil, err
@@ -461,7 +467,7 @@ func ParseArray(r *bufio.Reader) ([]any, error) {
 
 			arr = append(arr, boolean)
 		case str:
-			str, err := parseString(r)
+			str, err := ParseString(r)
 
 			if err != nil {
 				return nil, err
@@ -489,7 +495,7 @@ func ParseArray(r *bufio.Reader) ([]any, error) {
 
 			arr = append(arr, array)
 		default:
-
+			return nil, incompatibleKindErr{}
 		}
 
 		err = skipJSONWhitespace(r)
@@ -511,14 +517,14 @@ func ParseArray(r *bufio.Reader) ([]any, error) {
 				if err != nil {
 					return nil, err
 				}
+
+				err = skipJSONWhitespace(r)
+
+				if err != nil {
+					return nil, err
+				}
 			}
 		} else {
-			return nil, err
-		}
-
-		err = skipJSONWhitespace(r)
-
-		if err != nil {
 			return nil, err
 		}
 	}
@@ -526,4 +532,80 @@ func ParseArray(r *bufio.Reader) ([]any, error) {
 	next, err = r.ReadByte()
 
 	return arr, err
+}
+
+func ParseJSON(r *bufio.Reader) (*JSONNode, error) {
+	var kind Kind
+	root := &JSONNode{}
+
+	err := skipJSONWhitespace(r)
+
+	if err != nil {
+		return nil, err
+	}
+
+	kind, err = checkKind(r)
+
+	if err != nil {
+		return nil, err
+	}
+
+	switch kind {
+	case number:
+		root.kind = number
+		root.content, err = ParseNumber(r)
+
+		if err != nil {
+			return nil, err
+		}
+	case str:
+		root.kind = str
+		root.content, err = ParseString(r)
+
+		if err != nil {
+			return nil, err
+		}
+	case array:
+		root.kind = array
+		root.content, err = ParseArray(r)
+
+		if err != nil {
+			return nil, err
+		}
+	case boolean:
+		root.kind = boolean
+		root.content, err = ParseBool(r)
+
+		if err != nil {
+			return nil, err
+		}
+	case object:
+		root.kind = object
+
+		root.rightSibling = &JSONNode{parent: root}
+
+		err = ParseObject(root.rightSibling, r)
+
+		if err != nil {
+			return nil, err
+		}
+	default:
+		return nil, incompatibleKindErr{}
+	}
+
+	err = skipJSONWhitespace(r)
+
+	if !errors.Is(err, io.EOF) && err != nil {
+		return nil, err
+	}
+
+	_, err = r.Peek(1)
+
+	if err == nil {
+		return nil, fmt.Errorf("error: unexpected characters at the end of JSON")
+	} else if errors.Is(err, io.EOF) {
+		return nil, err
+	}
+
+	return root, nil
 }

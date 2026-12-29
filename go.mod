@@ -1,3 +1,3 @@
-module JSON_parser
+module JSONTree
 
 go 1.27
