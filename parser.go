@@ -603,7 +603,7 @@ func ParseJSON(r *bufio.Reader) (*JSONNode, error) {
 
 	if err == nil {
 		return nil, fmt.Errorf("error: unexpected characters at the end of JSON")
-	} else if errors.Is(err, io.EOF) {
+	} else if !errors.Is(err, io.EOF) {
 		return nil, err
 	}
 
