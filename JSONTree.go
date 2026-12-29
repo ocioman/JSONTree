@@ -91,6 +91,14 @@ func (j *JSONNode) SetParent(node *JSONNode) error {
 	return nil
 }
 
+func (j *JSONNode) GetContent() (any,error) {
+	if j == nil {
+		return nil, emptyErr{}
+	}
+
+	return j.content, nil
+}
+
 func (j *JSONNode) GetChild() *JSONNode {
 	if j != nil {
 		return j.leftChild
