@@ -480,7 +480,9 @@ func parseArray(r *bufio.Reader) ([]any, error) {
 				kind: object,
 			}
 
-			err := parseObject(root, r)
+			root.leftChild = &JSONNode{parent: root}
+
+			err := parseObject(root.leftChild, r)
 
 			if err != nil {
 				return nil, err
@@ -535,17 +537,19 @@ func parseArray(r *bufio.Reader) ([]any, error) {
 	return arr, err
 }
 
-func ParseJSON(r *bufio.Reader) (*JSONNode, error) {
+func ParseJSON(r io.Reader) (*JSONNode, error) {
+	br := bufio.NewReader(r)
+
 	var kind Kind
 	root := &JSONNode{}
 
-	err := skipJSONWhitespace(r)
+	err := skipJSONWhitespace(br)
 
 	if err != nil {
 		return nil, err
 	}
 
-	kind, err = checkKind(r)
+	kind, err = checkKind(br)
 
 	if err != nil {
 		return nil, err
@@ -554,28 +558,28 @@ func ParseJSON(r *bufio.Reader) (*JSONNode, error) {
 	switch kind {
 	case number:
 		root.kind = number
-		root.content, err = parseNumber(r)
+		root.content, err = parseNumber(br)
 
 		if err != nil {
 			return nil, err
 		}
 	case str:
 		root.kind = str
-		root.content, err = parseString(r)
+		root.content, err = parseString(br)
 
 		if err != nil {
 			return nil, err
 		}
 	case array:
 		root.kind = array
-		root.content, err = parseArray(r)
+		root.content, err = parseArray(br)
 
 		if err != nil {
 			return nil, err
 		}
 	case boolean:
 		root.kind = boolean
-		root.content, err = parseBool(r)
+		root.content, err = parseBool(br)
 
 		if err != nil {
 			return nil, err
@@ -586,7 +590,7 @@ func ParseJSON(r *bufio.Reader) (*JSONNode, error) {
 
 		root.leftChild = &JSONNode{parent: root}
 
-		err = parseObject(root.leftChild, r)
+		err = parseObject(root.leftChild, br)
 
 		if err != nil {
 			return nil, err
@@ -595,13 +599,13 @@ func ParseJSON(r *bufio.Reader) (*JSONNode, error) {
 		return nil, incompatibleKindErr{}
 	}
 
-	err = skipJSONWhitespace(r)
+	err = skipJSONWhitespace(br)
 
 	if !errors.Is(err, io.EOF) && err != nil {
 		return nil, err
 	}
 
-	_, err = r.Peek(1)
+	_, err = br.Peek(1)
 
 	if err == nil {
 		return nil, fmt.Errorf("error: unexpected characters at the end of JSON")
@@ -666,22 +670,30 @@ func serializeString(root *JSONNode, w *bufio.Writer) error {
 	return nil
 }
 
-func serializeObject(root *JSONNode, w *bufio.Writer, depth int) error {
+func serializeObject(root *JSONNode, w *bufio.Writer, depth int, isArrayElem bool) error {
 	var err error
 
-	if depth == 0 {
+	if depth == 0 && !isArrayElem {
 		if _, err = w.WriteString(strings.Repeat("\t", depth)); err != nil {
 			return err
 		}
 	}
 
-	if _, err = w.WriteString("{\n"); err != nil {
-		return err
+	if !isArrayElem {
+		if _, err = w.WriteString("{\n"); err != nil {
+			return err
+		}
+	} else {
+		if _, err = w.WriteRune('{'); err != nil {
+			return err
+		}
 	}
 
 	for root != nil {
-		if _, err = w.WriteString(strings.Repeat("\t", depth+1)); err != nil {
-			return err
+		if !isArrayElem {
+			if _, err = w.WriteString(strings.Repeat("\t", depth+1)); err != nil {
+				return err
+			}
 		}
 
 		if _, err = w.WriteRune('"'); err != nil {
@@ -704,7 +716,7 @@ func serializeObject(root *JSONNode, w *bufio.Writer, depth int) error {
 			return err
 		}
 
-		err = serializeNode(root, w, depth+1)
+		err = serializeNode(root, w, depth+1, isArrayElem)
 
 		if err != nil {
 			return err
@@ -716,15 +728,25 @@ func serializeObject(root *JSONNode, w *bufio.Writer, depth int) error {
 			if _, err = w.WriteRune(','); err != nil {
 				return err
 			}
+
+			if isArrayElem {
+				if _, err = w.WriteRune(' '); err != nil {
+					return err
+				}
+			}
 		}
 
-		if _, err = w.WriteRune('\n'); err != nil {
-			return err
+		if !isArrayElem {
+			if _, err = w.WriteRune('\n'); err != nil {
+				return err
+			}
 		}
 	}
 
-	if _, err = w.WriteString(strings.Repeat("\t", depth)); err != nil {
-		return err
+	if !isArrayElem {
+		if _, err = w.WriteString(strings.Repeat("\t", depth)); err != nil {
+			return err
+		}
 	}
 
 	if _, err = w.WriteRune('}'); err != nil {
@@ -734,7 +756,58 @@ func serializeObject(root *JSONNode, w *bufio.Writer, depth int) error {
 	return nil
 }
 
-func serializeNode(root *JSONNode, w *bufio.Writer, depth int) error {
+func serializeArray(root *JSONNode, w *bufio.Writer) error {
+	arr, ok := root.content.([]any)
+
+	if ok {
+		if _, err := w.WriteRune('['); err != nil {
+			return err
+		}
+
+		for i, e := range arr {
+			switch e.(type) {
+			case float64:
+				if err := serializeNode(&JSONNode{kind: number, content: e}, w, 0, true); err != nil {
+					return err
+				}
+			case bool:
+				if err := serializeNode(&JSONNode{kind: boolean, content: e}, w, 0, true); err != nil {
+					return err
+				}
+			case string:
+				if err := serializeNode(&JSONNode{kind: str, content: e}, w, 0, true); err != nil {
+					return err
+				}
+			case *JSONNode:
+				n, _ := e.(*JSONNode)
+
+				if err := serializeNode(n, w, 0, true); err != nil {
+					return err
+				}
+			case []any:
+				if err := serializeNode(&JSONNode{kind: array, content: e}, w, 0, true); err != nil {
+					return err
+				}
+			default:
+				return incompatibleKindErr{}
+			}
+
+			if i != len(arr)-1 {
+				if _, err := w.WriteRune(','); err != nil {
+					return err
+				}
+			}
+		}
+
+		if _, err := w.WriteRune(']'); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func serializeNode(root *JSONNode, w *bufio.Writer, depth int, isArrayElem bool) error {
 	if root == nil {
 		return nil
 	}
@@ -759,16 +832,27 @@ func serializeNode(root *JSONNode, w *bufio.Writer, depth int) error {
 			return err
 		}
 	case object:
-		if err = serializeObject(root.leftChild, w, depth); err != nil {
+		if err = serializeObject(root.leftChild, w, depth, isArrayElem); err != nil {
 			return err
 		}
+	case array:
+		if err = serializeArray(root, w); err != nil {
+			return err
+		}
+	default:
+		return incompatibleKindErr{}
 	}
 
 	return nil
 }
 
-func SerializeTree(root *JSONNode, w *bufio.Writer) error {
-	err := serializeNode(root, w, 0)
+func SerializeTree(root *JSONNode, w io.Writer) error {
+	bw := bufio.NewWriter(w)
 
+	err := serializeNode(root, bw, 0, false)
+
+	if err = bw.Flush(); err != nil {
+		return err
+	}
 	return err
 }
