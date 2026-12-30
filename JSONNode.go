@@ -123,6 +123,43 @@ func (j *JSONNode) GetParent() *JSONNode {
 	return nil
 }
 
+func (j *JSONNode) SetContent(content any) error {
+	if j == nil {
+		return emptyErr{}
+	}
+
+	switch j.kind {
+	case number:
+		if _, ok := content.(float64); ok {
+			j.content = content
+		} else {
+			return incompatibleKindErr{}
+		}
+	case str:
+		if _, ok := content.(string); ok {
+			j.content = content
+		} else {
+			return incompatibleKindErr{}
+		}
+	case boolean:
+		if _, ok := content.(bool); ok {
+			j.content = content
+		} else {
+			return incompatibleKindErr{}
+		}
+	case array:
+		if _, ok := content.([]any); ok {
+			j.content = content
+		} else {
+			return incompatibleKindErr{}
+		}
+	default:
+		return incompatibleKindErr{}
+	}
+
+	return nil
+}
+
 func (j *JSONNode) GetSiblings() []*JSONNode {
 	if j == nil {
 		return nil

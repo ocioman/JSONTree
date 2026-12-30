@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
 )
 
 func skipJSONWhitespace(r *bufio.Reader) error {
@@ -142,7 +143,7 @@ func checkKind(r *bufio.Reader) (Kind, error) {
 	}
 }
 
-func ParseNumber(r *bufio.Reader) (float64, error) {
+func parseNumber(r *bufio.Reader) (float64, error) {
 	var next byte
 	var err error
 	var numStr []rune
@@ -176,7 +177,7 @@ func ParseNumber(r *bufio.Reader) (float64, error) {
 	return num, err
 }
 
-func ParseString(r *bufio.Reader) (string, error) {
+func parseString(r *bufio.Reader) (string, error) {
 	var str []rune
 
 	next, err := r.ReadByte()
@@ -206,7 +207,7 @@ func ParseString(r *bufio.Reader) (string, error) {
 	return string(str), err
 }
 
-func ParseBool(r *bufio.Reader) (bool, error) {
+func parseBool(r *bufio.Reader) (bool, error) {
 	var boolStr []rune
 	var err error
 	var next byte
@@ -240,7 +241,7 @@ func ParseBool(r *bufio.Reader) (bool, error) {
 	return false, incompatibleKindErr{}
 }
 
-func ParseObject(root *JSONNode, r *bufio.Reader) error {
+func parseObject(root *JSONNode, r *bufio.Reader) error {
 	err := skipJSONWhitespace(r)
 
 	if err != nil {
@@ -319,19 +320,19 @@ func ParseObject(root *JSONNode, r *bufio.Reader) error {
 		switch kind {
 		case object:
 			root.leftChild = &JSONNode{parent: root}
-			err := ParseObject(root.leftChild, r)
+			err := parseObject(root.leftChild, r)
 			if err != nil {
 				return err
 			}
 		case number:
-			num, err := ParseNumber(r)
+			num, err := parseNumber(r)
 
 			if err != nil {
 				return err
 			}
 			root.content = num
 		case str:
-			str, err := ParseString(r)
+			str, err := parseString(r)
 
 			if err != nil {
 				return err
@@ -339,7 +340,7 @@ func ParseObject(root *JSONNode, r *bufio.Reader) error {
 
 			root.content = str
 		case boolean:
-			boolean, err := ParseBool(r)
+			boolean, err := parseBool(r)
 
 			if err != nil {
 				return err
@@ -347,7 +348,7 @@ func ParseObject(root *JSONNode, r *bufio.Reader) error {
 
 			root.content = boolean
 		case array:
-			arr, err := ParseArray(r)
+			arr, err := parseArray(r)
 
 			if err != nil {
 				return err
@@ -405,7 +406,7 @@ func ParseObject(root *JSONNode, r *bufio.Reader) error {
 	return nil
 }
 
-func ParseArray(r *bufio.Reader) ([]any, error) {
+func parseArray(r *bufio.Reader) ([]any, error) {
 	var next byte
 	var err error
 	var c []byte
@@ -451,7 +452,7 @@ func ParseArray(r *bufio.Reader) ([]any, error) {
 
 		switch k {
 		case number:
-			num, err := ParseNumber(r)
+			num, err := parseNumber(r)
 
 			if err != nil {
 				return nil, err
@@ -459,7 +460,7 @@ func ParseArray(r *bufio.Reader) ([]any, error) {
 
 			arr = append(arr, num)
 		case boolean:
-			boolean, err := ParseBool(r)
+			boolean, err := parseBool(r)
 
 			if err != nil {
 				return nil, err
@@ -467,7 +468,7 @@ func ParseArray(r *bufio.Reader) ([]any, error) {
 
 			arr = append(arr, boolean)
 		case str:
-			str, err := ParseString(r)
+			str, err := parseString(r)
 
 			if err != nil {
 				return nil, err
@@ -479,7 +480,7 @@ func ParseArray(r *bufio.Reader) ([]any, error) {
 				kind: object,
 			}
 
-			err := ParseObject(root, r)
+			err := parseObject(root, r)
 
 			if err != nil {
 				return nil, err
@@ -487,7 +488,7 @@ func ParseArray(r *bufio.Reader) ([]any, error) {
 
 			arr = append(arr, root)
 		case array:
-			array, err := ParseArray(r)
+			array, err := parseArray(r)
 
 			if err != nil {
 				return nil, err
@@ -553,38 +554,39 @@ func ParseJSON(r *bufio.Reader) (*JSONNode, error) {
 	switch kind {
 	case number:
 		root.kind = number
-		root.content, err = ParseNumber(r)
+		root.content, err = parseNumber(r)
 
 		if err != nil {
 			return nil, err
 		}
 	case str:
 		root.kind = str
-		root.content, err = ParseString(r)
+		root.content, err = parseString(r)
 
 		if err != nil {
 			return nil, err
 		}
 	case array:
 		root.kind = array
-		root.content, err = ParseArray(r)
+		root.content, err = parseArray(r)
 
 		if err != nil {
 			return nil, err
 		}
 	case boolean:
 		root.kind = boolean
-		root.content, err = ParseBool(r)
+		root.content, err = parseBool(r)
 
 		if err != nil {
 			return nil, err
 		}
 	case object:
+
 		root.kind = object
 
-		root.rightSibling = &JSONNode{parent: root}
+		root.leftChild = &JSONNode{parent: root}
 
-		err = ParseObject(root.rightSibling, r)
+		err = parseObject(root.leftChild, r)
 
 		if err != nil {
 			return nil, err
@@ -608,4 +610,165 @@ func ParseJSON(r *bufio.Reader) (*JSONNode, error) {
 	}
 
 	return root, nil
+}
+
+func serializeNumber(root *JSONNode, w *bufio.Writer) error {
+	num, ok := root.content.(float64)
+
+	if _, err := w.WriteString(fmt.Sprintf("%f", num)); err != nil && ok {
+		return err
+	} else if !ok {
+		return incompatibleKindErr{}
+	}
+
+	return nil
+}
+
+func serializeBool(root *JSONNode, w *bufio.Writer) error {
+	b, ok := root.content.(bool)
+
+	if _, err := w.WriteString(fmt.Sprintf("%v", b)); err != nil && ok {
+		return err
+	} else if !ok {
+		return incompatibleKindErr{}
+	}
+
+	return nil
+}
+
+func serializeString(root *JSONNode, w *bufio.Writer) error {
+	s, ok := root.content.(string)
+
+	if ok {
+		if _, err := w.WriteRune('"'); err != nil {
+			return err
+		}
+
+		for _, c := range s {
+			if c == '"' {
+				if _, err := w.WriteString("\\"); err != nil {
+					return err
+				}
+			}
+
+			if _, err := w.WriteRune(c); err != nil {
+				return err
+			}
+		}
+
+		if _, err := w.WriteRune('"'); err != nil {
+			return err
+		}
+	} else {
+		return incompatibleKindErr{}
+	}
+
+	return nil
+}
+
+func serializeObject(root *JSONNode, w *bufio.Writer, depth int) error {
+	var err error
+
+	if depth == 0 {
+		if _, err = w.WriteString(strings.Repeat("\t", depth)); err != nil {
+			return err
+		}
+	}
+
+	if _, err = w.WriteString("{\n"); err != nil {
+		return err
+	}
+
+	for root != nil {
+		if _, err = w.WriteString(strings.Repeat("\t", depth+1)); err != nil {
+			return err
+		}
+
+		if _, err = w.WriteRune('"'); err != nil {
+			return err
+		}
+
+		for _, c := range root.key {
+			if c == '"' {
+				if _, err = w.WriteString("\\\""); err != nil {
+					return err
+				}
+			}
+
+			if _, err = w.WriteRune(c); err != nil {
+				return err
+			}
+		}
+
+		if _, err = w.WriteString("\": "); err != nil {
+			return err
+		}
+
+		err = serializeNode(root, w, depth+1)
+
+		if err != nil {
+			return err
+		}
+
+		root = root.rightSibling
+
+		if root != nil {
+			if _, err = w.WriteRune(','); err != nil {
+				return err
+			}
+		}
+
+		if _, err = w.WriteRune('\n'); err != nil {
+			return err
+		}
+	}
+
+	if _, err = w.WriteString(strings.Repeat("\t", depth)); err != nil {
+		return err
+	}
+
+	if _, err = w.WriteRune('}'); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+func serializeNode(root *JSONNode, w *bufio.Writer, depth int) error {
+	if root == nil {
+		return nil
+	}
+
+	var err error
+
+	if root.parent == nil && root.rightSibling != nil {
+		return fmt.Errorf("error: multiple roots found")
+	}
+
+	switch root.kind {
+	case number:
+		if err = serializeNumber(root, w); err != nil {
+			return err
+		}
+	case boolean:
+		if err = serializeBool(root, w); err != nil {
+			return err
+		}
+	case str:
+		if err = serializeString(root, w); err != nil {
+			return err
+		}
+	case object:
+		if err = serializeObject(root.leftChild, w, depth); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func SerializeTree(root *JSONNode, w *bufio.Writer) error {
+	err := serializeNode(root, w, 0)
+
+	return err
 }
